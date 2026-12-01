@@ -398,6 +398,7 @@ table.pres td.zero{color:var(--muted)}
         <button type="button" class="btn" id="artAdd">Agregar</button>
       </div>
     </section>
+    <h2 style="margin:4px 2px 0">En ART — siniestros vigentes</h2>
     <div class="tablebox">
       <div class="empty" id="artEmpty"><b>Sin personas en ART</b><span>Pegá la tabla de la ART o agregá un siniestro a mano.</span></div>
       <table id="artTbl" hidden><thead><tr>
@@ -406,6 +407,15 @@ table.pres td.zero{color:var(--muted)}
         <th class="nos nov">ID permiso</th><th class="nos nov">Observación</th><th class="nos">En la base del día</th><th class="nos"></th>
       </tr></thead><tbody id="artBody"></tbody></table>
     </div>
+    <section class="panel" id="artAltasPanel">
+      <h2>Dados de alta — últimos 2 meses <span class="tcount" id="artAltasCount">0</span></h2>
+      <p class="note">Los que salieron del listado de arriba: con alta médica o porque ya no figuran en la lista de la ART al actualizarla. Del último que salió al primero (solo los últimos 2 meses).</p>
+      <div class="empty" id="artAltasEmpty"><b>Sin altas en los últimos 2 meses</b><span>Acá van a ir apareciendo los siniestros que salgan del listado.</span></div>
+      <div class="tablebox" id="artAltasBox" hidden><table><thead><tr>
+        <th class="nos">Salió del listado</th><th class="nos">N° siniestro</th><th class="nos">Apellido y nombre</th><th class="nos">DNI</th><th class="nos">Legajo</th><th class="nos">UN</th>
+        <th class="nos">Fecha siniestro</th><th class="nos">Alta médica</th><th class="nos">Días ILT</th><th class="nos">Tipo</th><th class="nos">Motivo</th>
+      </tr></thead><tbody id="artAltasBody"></tbody></table></div>
+    </section>
   </div>
 
   <div class="view" id="viewNov">
@@ -1059,12 +1069,24 @@ document.querySelector(".tabs").addEventListener("click",e=>{const b=e.target.cl
 
 // ART · Accidentes de trabajo
 S.art=store.get("cn.art",[]);
-const saveArt=()=>{if(CL.on)cloudSaveArt();else store.set("cn.art",S.art)};
+S.artHist=store.get("cn.arthist",[]);   // siniestros que salieron del listado al actualizarlo (con la fecha en que salieron): alimentan «Dados de alta — últimos 2 meses»
+const saveArt=()=>{if(CL.on)cloudSaveArt();else{store.set("cn.art",S.art);store.set("cn.arthist",S.artHist)}};
 const artCode=()=>"54";
 if(!store.get("cn.art54",false)){S.art.forEach(a=>{if(String(a.code)==="15")a.code="54"});store.set("cn.art",S.art);store.set("cn.art54",true)}
 const dmy=s=>{const m=String(s||"").match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);return m?+m[3]*10000+ +m[2]*100+ +m[1]:0};
 const baseNum=()=>S.date?S.date.y*10000+S.date.m*100+S.date.d:0;
 const artActive=a=>{const al=dmy(a.alta);return !(al&&baseNum()&&al<=baseNum())};
+// «Dados de alta»: fecha (timestamp) en que un siniestro salió del listado de vigentes y ventana de 2 meses
+const ymdTs=n=>n?new Date(Math.floor(n/10000),Math.floor(n/100)%100-1,n%100,12).getTime():0;
+const artSalidaTs=a=>a.salidaTs||ymdTs(dmy(a.alta));
+const ART_HIST_MESES=2;
+const artDesde=()=>{const d=new Date();d.setHours(0,0,0,0);d.setMonth(d.getMonth()-ART_HIST_MESES);return d.getTime()};
+function artAltasLista(){const vis=S.art.filter(artVis).filter(a=>!artActive(a)).map(a=>({...a,salidaTs:ymdTs(dmy(a.alta)),motivo:"Alta médica"}));
+  const nros=new Set(vis.map(a=>a.nro));
+  (S.artHist||[]).filter(artVis).forEach(h=>{if(!nros.has(h.nro)&&!S.art.some(a=>a.nro===h.nro))vis.push(h)});
+  const desde=artDesde(),hoy=Date.now()+86400000;
+  return vis.filter(a=>{const t=artSalidaTs(a);return t&&t>=desde&&t<=hoy}).sort((a,b)=>artSalidaTs(b)-artSalidaTs(a))}
+const fechaCortaTs=t=>{const d=new Date(t),p=n=>String(n).padStart(2,"0");return `${p(d.getDate())}/${p(d.getMonth()+1)}/${d.getFullYear()}`};
 const artObs=a=>"Stro "+a.nro;
 // En la base compartida, un rol RRHH ve los siniestros de sus UN (y los que no se pueden ubicar en la base)
 const artVis=a=>{if(!CL||!CL.on||!CL.access||CL.access.admin)return true;const r=CL.rowMap&&CL.rowMap.get(a.dni);return !r||inScopeUN(rowUN(r))};
@@ -1094,10 +1116,17 @@ function artToday(a){
   if(g.st==="fe")return '<span class="pill fe">Feriado</span>';
   if(g.st==="de"&&!(S.nov[a.dni]&&S.nov[a.dni].src==="art"))return '<span class="pill de">Descanso (turno)</span>';
   const n=S.nov[a.dni];return n&&n.src==="art"?'<span class="pill ok">Novedad ART cargada</span>':`<span class="pill pe">Tiene otra novedad (${esc(codeOf(n))})</span>`}
+function renderAltasArt(){
+  const l=artAltasLista();
+  $("artAltasCount").textContent=l.length;$("artAltasBox").hidden=!l.length;$("artAltasEmpty").hidden=!!l.length;
+  $("artAltasBody").innerHTML=l.map(a=>{const p=S.pad&&S.pad.get(a.dni);return `<tr data-nro="${esc(a.nro)}">
+    <td class="mono"><b>${esc(fechaCortaTs(artSalidaTs(a)))}</b></td><td class="mono">${esc(a.nro)}</td><td class="name">${esc(artName(a))}</td><td class="mono">${esc(a.dni)}</td><td class="mono">${p?esc(p.Legajo):'<span class="miss">sin padrón</span>'}</td><td class="wrapc">${p?esc(p["Unidad de Negocio"]):""}</td>
+    <td class="mono">${esc(a.fsin)}</td><td class="mono">${esc(a.alta||"—")}</td><td class="mono">${esc(a.ilt)}</td><td>${esc(a.tipo)}</td><td>${esc(a.motivo||"Alta médica")}</td></tr>`}).join("")}
 function renderArt(){
-  const vis=S.art.filter(artVis);
-  $("artCount").textContent=vis.filter(artActive).length;
+  const vis=S.art.filter(artVis).filter(artActive);
+  $("artCount").textContent=vis.length;
   if($("viewArt").hidden)return;
+  renderAltasArt();
   $("artTbl").hidden=!vis.length;$("artEmpty").hidden=!!vis.length;
   const list=[...vis].sort((a,b)=>artName(a).localeCompare(artName(b),"es"));
   $("artBody").innerHTML=list.map(a=>{const p=S.pad&&S.pad.get(a.dni);return `<tr data-nro="${esc(a.nro)}">
@@ -1116,7 +1145,13 @@ $("artPaste").addEventListener("input",()=>{artParsed=parseArt($("artPaste").val
 function mergeArt(replace){const old=new Map(S.art.map(a=>[a.nro,a]));
   const upd=artParsed.map(a=>{const o=old.get(a.nro);return o?{...a,code:o.code}:a});
   // Un rol RRHH solo actualiza los siniestros de sus UN; los de otras UN quedan como están
-  if(replace){const hid=S.art.filter(a=>!artVis(a)),hn=new Set(hid.map(a=>a.nro));S.art=[...hid,...upd.filter(a=>!hn.has(a.nro))]}else{const got=new Set(S.art.map(a=>a.nro));S.art=[...S.art,...upd.filter(a=>!got.has(a.nro))]}
+  if(replace){const hid=S.art.filter(a=>!artVis(a)),hn=new Set(hid.map(a=>a.nro));
+    // los que ya no figuran en la ART salen del listado: se guardan con la fecha de salida (la del alta médica si la traían, si no hoy) para «Dados de alta»
+    const nuevo=new Set(upd.map(a=>a.nro)),ahora=Date.now();
+    const salen=S.art.filter(a=>artVis(a)&&!nuevo.has(a.nro)).map(a=>{const t=ymdTs(dmy(a.alta));return {...a,salidaTs:(t&&t<=ahora)?t:ahora,motivo:t&&t<=ahora?"Alta médica":"Ya no figura en la lista de la ART"}});
+    const sal=new Set(salen.map(a=>a.nro));
+    S.artHist=[...salen,...(S.artHist||[]).filter(h=>!sal.has(h.nro)&&!nuevo.has(h.nro))].filter(h=>artSalidaTs(h)>=ahora-120*86400000);
+    S.art=[...hid,...upd.filter(a=>!hn.has(a.nro))]}else{const got=new Set(S.art.map(a=>a.nro));S.art=[...S.art,...upd.filter(a=>!got.has(a.nro))]}
   $("artPaste").value="";$("artPreview").textContent="";artParsed=[];$("artSync").disabled=$("artAddOnly").disabled=true;artChanged();
   toast(replace?`Lista de ART actualizada: ${S.art.length} siniestros.`:`Lista de ART: ${S.art.length} siniestros.`)}
 $("artSync").addEventListener("click",()=>mergeArt(true));
@@ -1478,7 +1513,7 @@ function startShared(){const db=CL.db;
   CL.subs.days=db.collection("days").orderBy("id","desc").limit(120).onSnapshot(s=>{
     CL.days=s.docs.map(d=>({...d.data()}));renderDaySel();if(CL.rowsAll)padStamp();if(!$("viewHist").hidden)renderHist();
     if(!CL.day&&CL.days.length)openDay(CL.days[0].id)},e=>toast("No pude leer las fechas guardadas ("+(e&&e.code)+")."));
-  CL.subs.art=db.doc("shared/art").onSnapshot(s=>{const it=s.exists&&s.data().items;S.art=Array.isArray(it)?JSON.parse(JSON.stringify(it)):[];
+  CL.subs.art=db.doc("shared/art").onSnapshot(s=>{const it=s.exists&&s.data().items,hi=s.exists&&s.data().hist;S.art=Array.isArray(it)?JSON.parse(JSON.stringify(it)):[];S.artHist=Array.isArray(hi)?JSON.parse(JSON.stringify(hi)):[];
     CL.artLoaded=true;renderArt();maybeApplyArt()},()=>{});
   CL.subs.clasif=db.doc("shared/clasif").onSnapshot(s=>{
     if(!s.exists){if(CL.access&&CL.access.admin&&!CL.clasifSeeded){CL.clasifSeeded=true;saveClasif("pmap","pemp","cat")}return}
@@ -1586,7 +1621,7 @@ async function cloudSaveRows(rows,geoMeta,padName,quiet){const id=CL.day;if(!id)
     await base.set({...old,id,n:rows.length,by:CL.uid,at:now,...(geoMeta||{}),...(geoMeta?{geoAt:now,geoBy:CL.uid}:{}),...(padName?{pad:padName,padAt:now,padBy:CL.uid}:{})});
     if(!quiet)toast(`Guardé la base del ${id.split("-").reverse().join("/")}: ${rows.length} empleados. Ya la ven todos los usuarios.`)}
   catch(e){writeErr(e);if(quiet)throw e}}
-async function cloudSaveArt(){try{await CL.db.doc("shared/art").set({items:JSON.parse(JSON.stringify(S.art)),at:Date.now(),by:CL.uid})}catch(e){writeErr(e)}}
+async function cloudSaveArt(){try{await CL.db.doc("shared/art").set({items:JSON.parse(JSON.stringify(S.art)),hist:JSON.parse(JSON.stringify(S.artHist||[])),at:Date.now(),by:CL.uid})}catch(e){writeErr(e)}}
 async function cloudLogExport(recs,nNov){if(!CL.day)return;
   try{await CL.db.doc("days/"+CL.day).collection("exports").add({at:Date.now(),by:CL.uid,scope:ddScope()||"Todas las UN",role:CL.access.admin?"admin":CL.access.id,n:recs.length,nNov,recs})}catch(e){writeErr(e)}}
 
