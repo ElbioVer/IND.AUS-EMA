@@ -6243,6 +6243,7 @@ function SancionesTab({plantel, parsed, puedeDefinir, esAdmin}){
   const [estadoF, setEstadoF] = useKeptState("san.estado", "__todas");
   const [search, setSearch] = useKeptState("san.search", "");
   const [ocultarImp, setOcultarImp] = useKeptState("san.ocultarImpresas", false);   // oculta las ya emitidas (impresas)
+  const [bajaF, setBajaF] = useKeptState("san.baja", "__todos");   // __todos | baja | vigente (según el plantel)
   const [openId, setOpenId] = useState(null);
   const [draft, setDraft] = useState({});
   const [busy, setBusy] = useState(null);
@@ -6266,6 +6267,32 @@ function SancionesTab({plantel, parsed, puedeDefinir, esAdmin}){
 
   const refTs = r => r.marcadaTs || r.definidaTs || r.emitidaTs || 0;
   const todas = useMemo(()=> Array.from(sanciones.values()).sort((a,b)=>refTs(b)-refTs(a)), [sanciones]);
+  // Situación del empleado según el PLANTEL: dado de baja (fecha de baja ya cumplida o Estado distinto de Vigente) o baja programada (fecha futura).
+  const plIdx = useMemo(()=> plantelIndexOf(plantel), [plantel]);
+  // Respaldo: si el plantel guardado todavía lo tiene vigente (no se volvió a cargar el plantel), se mira el ausentismo cargado:
+  // si el último registro del legajo es de baja (cat BAJA), se toma como dado de baja desde el primer día de esa racha final.
+  const bajaAusIdx = useMemo(()=>{
+    const ult = new Map();
+    ((parsed && parsed.records) || []).forEach(x=>{
+      if(!x.valid || !x.legajo || x.origen==="geo") return;
+      const k = slLeg(x.legajo), a = ult.get(k);
+      if(!a) ult.set(k, {ts:x.ts, baja:x.cat==="BAJA", desde:x.cat==="BAJA" ? x.ts : null});
+      else if(x.ts>a.ts){ a.ts = x.ts; if(x.cat==="BAJA"){ if(!a.baja){ a.baja = true; a.desde = x.ts; } } else { a.baja = false; a.desde = null; } }
+      else if(x.ts<a.ts && a.baja && x.cat==="BAJA" && x.ts<a.desde) a.desde = x.ts;
+    });
+    const m = new Map(); ult.forEach((v,k)=>{ if(v.baja) m.set(k, v.desde); }); return m;
+  }, [parsed]);
+  const bajaDe = r => {
+    const p = plIdx ? plIdx.get(String(r.legajo||"").toUpperCase()) : null;
+    if(p){
+      if(p.bajaTs!=null && p.bajaTs>Date.now()) return {tipo:"prog", fecha:fmtDateFromTs(p.bajaTs), estado:p.estado||""};
+      if(!plantelVigente(p)) return {tipo:"baja", fecha:p.bajaTs!=null ? fmtDateFromTs(p.bajaTs) : "", estado:p.estado||""};
+    }
+    const ts = bajaAusIdx.get(slLeg(r.legajo));
+    if(ts!==undefined) return {tipo:"baja", fecha:fmtDateFromTs(ts), estado:"", fuente:"aus"};
+    return null;
+  };
+  const esBaja = r => { const b = bajaDe(r); return !!b && b.tipo==="baja"; };
   const lista = useMemo(()=>{
     const q = normTxt(search);
     return todas.filter(r=>{
@@ -6274,11 +6301,15 @@ function SancionesTab({plantel, parsed, puedeDefinir, esAdmin}){
       if(hasta && iso && iso>hasta) return false;
       if(estadoF!=="__todas" && r.estado!==estadoF) return false;
       if(ocultarImp && r.estado==="emitida") return false;
+      if(bajaF==="baja" && !esBaja(r)) return false;
+      if(bajaF==="vigente" && esBaja(r)) return false;
       if(q && !normTxt(r.legajo).includes(q) && !normTxt(r.nombre).includes(q)) return false;
       return true;
     });
-  }, [todas, desde, hasta, estadoF, search, ocultarImp]);
+  }, [todas, desde, hasta, estadoF, search, ocultarImp, bajaF, plIdx]);
   const nPor = est => todas.filter(r=>r.estado===est).length;
+  const nBajas = useMemo(()=> todas.filter(esBaja).length, [todas, plIdx]);
+  const nBajasPend = useMemo(()=> todas.filter(r=>esBaja(r) && r.estado!=="emitida").length, [todas, plIdx]);
   const definidas = lista.filter(r=>r.estado==="definida");
 
   function abrir(r){
@@ -6354,17 +6385,25 @@ function SancionesTab({plantel, parsed, puedeDefinir, esAdmin}){
             <option value="__todas">Todas ({todas.length})</option>
             <option value="marcada">Pendientes de definir ({nPor("marcada")})</option>
             <option value="definida">Definidas, listas para emitir ({nPor("definida")})</option>
-            <option value="emitida">Emitidas ({nPor("emitida")})</option>
+            <option value="emitida">Ya impresas / emitidas ({nPor("emitida")})</option>
+          </select>
+        </div>
+        <div className="field"><label>Situación del empleado</label>
+          <select value={bajaF} onChange={e=>setBajaF(e.target.value)} title="Según el plantel: dado de baja = tiene fecha de baja cumplida o un Estado distinto de Vigente">
+            <option value="__todos">Todos</option>
+            <option value="baja">Solo dados de baja ({nBajas})</option>
+            <option value="vigente">Solo vigentes ({todas.length-nBajas})</option>
           </select>
         </div>
         <label style={{display:"flex", gap:6, alignItems:"center", cursor:"pointer", alignSelf:"flex-end", paddingBottom:8}} title="Oculta de la lista las sanciones cuya nota ya se imprimió (estado Emitida)"><input type="checkbox" checked={!!ocultarImp} onChange={e=>setOcultarImp(e.target.checked)} /> Ocultar las ya impresas ({nPor("emitida")})</label>
         <div className="field"><label>Buscar</label><input type="text" placeholder="Legajo o nombre…" value={search} onChange={e=>setSearch(e.target.value)} style={{minWidth:180}} /></div>
-        {(desde || hasta || search || ocultarImp || estadoF!=="__todas") && <button type="button" className="btn secondary" onClick={()=>{ setDesde(""); setHasta(""); setSearch(""); setEstadoF("__todas"); setOcultarImp(false); }}>Quitar filtros</button>}
+        {(desde || hasta || search || ocultarImp || estadoF!=="__todas" || bajaF!=="__todos") && <button type="button" className="btn secondary" onClick={()=>{ setDesde(""); setHasta(""); setSearch(""); setEstadoF("__todas"); setOcultarImp(false); setBajaF("__todos"); }}>Quitar filtros</button>}
         <button type="button" className="btn secondary" onClick={actualizar} disabled={loading} title="Vuelve a leer lo que marcaron los demás usuarios">Actualizar datos</button>
         {puedeDefinir && <button type="button" className="btn" onClick={()=>emitir(definidas)} disabled={!definidas.length} title="Genera todas las notas definidas de la lista en una sola hoja de impresión (un PDF)">Emitir todas las definidas ({definidas.length})</button>}
         <span className="hint">{status}</span>
       </div>
       {error && <div className="warn-banner">No se pudieron leer las sanciones ({error}). ¿Ya corriste supabase-migracion-sanciones-menu.sql en Supabase?</div>}
+      {nBajasPend>0 && <div className="warn-banner">Hay {nBajasPend} empleado{nBajasPend===1 ? "" : "s"} marcado{nBajasPend===1 ? "" : "s"} para sanción que figura{nBajasPend===1 ? "" : "n"} como <b>dado{nBajasPend===1 ? "" : "s"} de baja</b> en el plantel (sin emitir). {bajaF==="baja" ? "" : <a href="#" onClick={e=>{ e.preventDefault(); setBajaF("baja"); setEstadoF("__todas"); }}>Verlos</a>}</div>}
       <SlAntecedentes plantel={plantel} parsed={parsed} />
 
       <div className="card table-card">
@@ -6384,7 +6423,7 @@ function SancionesTab({plantel, parsed, puedeDefinir, esAdmin}){
                   <React.Fragment key={r.id}>
                     <tr>
                       <td style={{verticalAlign:"top"}}>{r.legajo}</td>
-                      <td style={{verticalAlign:"top"}}>{r.nombre||"—"}</td>
+                      <td style={{verticalAlign:"top"}}>{r.nombre||"—"}{(()=>{ const b = bajaDe(r); return b ? <div style={{marginTop:2}}><span style={{display:"inline-block", fontSize:11, fontWeight:700, padding:"1px 7px", borderRadius:10, background: b.tipo==="baja" ? "var(--bad)" : "var(--warn, #d98e04)", color:"#fff"}} title={b.fuente==="aus" ? "Según el ausentismo cargado (Calipso): el último registro del legajo es de baja. El plantel guardado todavía no lo tiene dado de baja: volvé a cargar el plantel actualizado." : "Según el plantel"+(b.estado ? " · Estado: "+b.estado : "")}>{b.tipo==="baja" ? "DADO DE BAJA" : "BAJA PROGRAMADA"}{b.fecha ? " · "+(b.fuente==="aus" ? "desde " : "")+b.fecha : ""}</span>{b.estado && b.tipo==="baja" ? <div className="hint">{b.estado}</div> : null}{b.fuente==="aus" ? <div className="hint">según ausentismo (falta actualizar el plantel)</div> : null}</div> : null; })()}</td>
                       <td style={{verticalAlign:"top"}}>{r.sector||r.unidad||"—"}</td>
                       <td style={{verticalAlign:"top", minWidth:170}}>{fechasDe(r)}</td>
                       <td style={{verticalAlign:"top", whiteSpace:"nowrap"}}>{r.marcadaTs ? new Date(r.marcadaTs).toLocaleDateString("es-AR") : "—"}<div className="hint">{r.marcadaPor||""}</div></td>
@@ -6580,9 +6619,14 @@ function slIso(v){
 }
 function slAddDays(iso, n){ const [y,m,d] = iso.split("-").map(Number); const t = new Date(Date.UTC(y, m-1, d+n)); return t.getUTCFullYear()+"-"+pad2(t.getUTCMonth()+1)+"-"+pad2(t.getUTCDate()); }
 function slTipo(s){ const n = slNorm(s); if(n.includes("severo")) return "SEV"; if(n.includes("apercib")) return "APE"; if(n.includes("susp")) return "SUS"; return null; }
+// Motivos del historial que cuentan como antecedente para la escala de ausentismo: los que empiezan con «Ausencia»
+// (Ausencias Injustificadas, Ausencias Sin Aviso, Ausencia Injustificada Ctl Art. 210 LCT…) y las llegadas tarde
+// («Reiteradas llegadas tarde», «Excesiva llegada tarde»), que RRHH trata como la misma falta.
+function slMotivoAntecedente(m){ const n = slNorm(m); return n.startsWith("ausencia") || /llegadas?tardes?/.test(n); }
+function slEsAntecedente(s){ return slNorm(s.aplicada)==="si" && slMotivoAntecedente(s.motivo); }
 function slSugerir(ult, diasAnio){
   let s;
-  if(!ult) s = {sancion:"Apercibimiento", dias:0, motivo:"Sin antecedentes firmados por ausencia"};
+  if(!ult) s = {sancion:"Apercibimiento", dias:0, motivo:"Sin antecedentes firmados por ausencia ni llegadas tarde"};
   else {
     const t = slTipo(ult.sancion);
     if(t==="APE") s = {sancion:"Severo Apercibimiento", dias:0, motivo:"Último: Apercibimiento"};
@@ -6590,6 +6634,7 @@ function slSugerir(ult, diasAnio){
     else if(t==="SUS"){ const d = Number(ult.dias) || parseInt((String(ult.sancion).match(/\d+/)||[])[0],10) || 1; const next = SL_PASOS.find(x=>x>d) || 29;
       s = {sancion:"Suspensión", dias:next, motivo:"Última suspensión: "+d+" día"+(d===1?"":"s")+(d>=29?" (tope de escala)":"")}; }
     else s = {sancion:"Apercibimiento", dias:0, motivo:"Sanción previa no reconocida"};
+    if(ult.motivo && !slNorm(ult.motivo).startsWith("ausencia")) s.motivo += " ("+String(ult.motivo).trim()+")";
   }
   s.excede = s.sancion==="Suspensión" && (diasAnio||0)+s.dias > SL_LIMITE_DIAS;
   return s;
@@ -6968,7 +7013,7 @@ function SancionesLoteTab({parsed, plantel, esAdmin}){
   const lim = slAddDays(hoy, -365);
   function infoLegajo(leg){
     const h = histIdx.get(slLeg(leg)) || [];
-    const ultima = h.find(s=>slNorm(s.aplicada)==="si" && slNorm(s.motivo).startsWith("ausencia")) || null;
+    const ultima = h.find(slEsAntecedente) || null;
     const diasAnio = h.filter(s=>slNorm(s.aplicada)==="si" && s.fecha_creado && s.fecha_creado>=lim).reduce((t,s)=>t+(Number(s.dias)||0), 0);
     return {hist:h, ultima, diasAnio, sug:slSugerir(ultima, diasAnio)};
   }
@@ -7780,7 +7825,7 @@ function SlAntecedentes({plantel, parsed, hist, items, lotes, crSan, codigosNoJu
   const info = useMemo(()=>{
     if(!sel) return null;
     const h = H.filter(x=>slLeg(x.legajo)===sel.legajo).sort((a,b)=>String(b.fecha_creado||"").localeCompare(String(a.fecha_creado||"")));
-    const ultima = h.find(s=>slNorm(s.aplicada)==="si" && slNorm(s.motivo).startsWith("ausencia")) || null;
+    const ultima = h.find(slEsAntecedente) || null;
     const diasAnio = h.filter(s=>slNorm(s.aplicada)==="si" && s.fecha_creado && s.fecha_creado>=lim).reduce((t,s)=>t+(Number(s.dias)||0), 0);
     const radar = [];
     IT.filter(it=>slLeg(it.legajo)===sel.legajo).forEach(it=>{
@@ -7842,7 +7887,7 @@ function SlAntecedentes({plantel, parsed, hist, items, lotes, crSan, codigosNoJu
             {baja && <span className="hint" style={{color:"var(--critical)", fontWeight:700}}>dado de baja {fmtDateFromTs(p.bajaTs)}</span>}
           </div>
           <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(190px, 1fr))", gap:10}}>
-            <div className="card" style={{padding:"10px 12px"}}><div className="hint">Última sanción firmada por ausencia</div>
+            <div className="card" style={{padding:"10px 12px"}}><div className="hint">Última sanción firmada por ausencia / llegadas tarde</div>
               {info.ultima ? <div><b style={{color:slChipColor(info.ultima.sancion)}}>{info.ultima.sancion}</b>{Number(info.ultima.dias) ? " · "+info.ultima.dias+" d" : ""}<div className="hint">{isoToDMY(info.ultima.fecha_creado)}</div></div> : <b>Sin antecedentes</b>}</div>
             <div className="card" style={{padding:"10px 12px"}}><div className="hint">Días de suspensión firmados (12 meses)</div>
               <b style={{color:info.diasAnio>=SL_LIMITE_DIAS ? "var(--critical)" : info.diasAnio>=20 ? "var(--warning)" : undefined}}>{info.diasAnio} de {SL_LIMITE_DIAS}</b>
