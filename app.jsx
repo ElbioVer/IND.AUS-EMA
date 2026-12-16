@@ -3628,9 +3628,15 @@ function DetalleEmpleadosTab({parsed, plantel, motivosPorDefecto, puedeVerSancio
       *{-webkit-print-color-adjust:exact;print-color-adjust:exact;}
       .cron-caso{margin-top:12px;}
       .cron-caso h4{margin:0 0 6px;font-size:13px;color:#0c2e80;}
-      @page{size:landscape;}
+      /* A4 horizontal; el margen lateral va DENTRO de la hoja (padding del body), así no se corta aunque el navegador
+         esté en «Márgenes: Ninguno» (Chrome recuerda esa elección de las notas de sanción) ni con impresoras de borde grande */
+      @page{size:A4 landscape;margin:10mm 0;}
       *{box-sizing:border-box;}
-      body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff;color:#000;margin:24px;}
+      html,body{width:auto;}
+      body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#fff;color:#000;margin:0;padding:4mm 14mm;}
+      img,svg,table{max-width:100%;}
+      .ygrid-wrap,.overflow-x{overflow:visible !important;}
+      .ygrid{min-width:0 !important;}
       .print-header{margin-bottom:16px;}
       .print-header h2{margin:0 0 4px;font-size:19px;}
       .print-header .sub{margin:0;font-size:12.5px;color:#444;}
