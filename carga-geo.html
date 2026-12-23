@@ -233,11 +233,16 @@ table.pres th{position:static;background:var(--sal);color:var(--sal-ink);font-we
 table.pres th.lab{background:var(--surface);border-width:0 0 2px 0}
 table.pres td.lab{text-align:left;white-space:nowrap;font-weight:500}
 table.pres td.n{font-variant-numeric:tabular-nums}
-table.pres td.n[data-c]{cursor:pointer}
-table.pres td.n[data-c]:hover{outline:2px solid var(--accent);outline-offset:-2px}
+table.pres td.n[data-c],table.pres td.n[data-s]{cursor:pointer}
+table.pres td.n[data-c]:hover,table.pres td.n[data-s]:hover{outline:2px solid var(--accent);outline-offset:-2px}
 table.pres tr.tot td{background:var(--sal);color:var(--sal-ink);font-weight:700;border-width:2px}
 table.pres tr.tot td.lab{background:var(--yel);color:var(--yel-ink);text-align:center}
 table.pres td.zero{color:var(--muted)}
+:root{--cel:#d9e1f2;--cel-ink:#000}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){--cel:#2b3850;--cel-ink:#eef3fc}}
+:root[data-theme="dark"]{--cel:#2b3850;--cel-ink:#eef3fc}
+table.pres.sind th,table.pres.sind th.lab,table.pres.sind td,table.pres.sind td.lab,table.pres.sind tr.tot td,table.pres.sind tr.tot td.lab{background:var(--cel);color:var(--cel-ink);border:1px solid var(--grid);text-align:center;padding:4px 10px}
+table.pres.sind tr.tot td,table.pres.sind td.tg{font-weight:700}
 .pfoot{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0;max-width:980px}
 .pfoot .big{font-family:Calibri,Carlito,var(--f-body);font-weight:700;font-size:1.05rem;align-self:center;padding:8px 12px}
 .pfoot table{border-collapse:collapse;font-family:Calibri,Carlito,var(--f-body);font-size:15px}
@@ -370,6 +375,7 @@ table.pres td.zero{color:var(--muted)}
       <div class="empty" id="presEmpty"><b>Faltan datos para el cuadro</b><span>Cargá la base del día de GeoVictoria y el padrón.</span></div>
       <table class="pres" id="presTbl" hidden></table>
     </div>
+    <div class="tablebox presbox" id="sindBox" hidden><table class="pres sind" id="sindTbl"></table></div>
     <section class="panel" id="presCheck" hidden></section>
     <section class="panel" id="presDet" hidden>
       <div class="bar"><h2 class="grow" id="presDetT"></h2><button type="button" class="btn" id="presDetX">Cerrar</button></div>
@@ -1227,6 +1233,21 @@ function presCompute(){
     const why=!rec.p?"el empleado no está en el padrón":rec.sub?`empresa subcontratada (${rec.sub}): solo cuenta si está presente`:k.c==="?"?"permiso sin clasificar (clasificalo en «Clasificación de permisos»)":k.c==="X"?"está clasificado como «No contar»":"su UN no está en el cuadro";
     W.novFuera.push({r:rec.r,p:rec.p,k:{...k,why:`Novedad «${nom}» no incluida: ${why}`}})});
   return {cells,tot,W,ev,perms,emps,det}}
+// Propios activos por sindicato (filas) y UN (columnas). Toma exactamente a los del cuadro de arriba: Total Activos menos los que suman en «Total Plantel Contratados»,
+// así el Total general es siempre igual a «Total Plantel Propios». El sindicato sale del plantel; uno que no esté en la lista se agrega como fila al final.
+const SINDS=["Camionero","Camionero Interior","Fuera de Convenio","Sgbatos","STIGAS","UOCRA","UOCRA INTERIOR","Pasantes","Luz y Fuerza"];
+const SIND_UN=["Distribucion y Logistica","Aysa Medidores","Servicios Electricos","Lectura","Interior","Indirectos"];   // mismo orden que PROWS («A Repartir» = Indirectos)
+function sindCompute(R){const contr=new Set(R.ev),mk=lab=>({lab,cells:PROWS.map(()=>[]),tot:[]});
+  const rows=SINDS.map(mk),by=new Map(rows.map(x=>[nrm(x.lab),x])),tot=mk("Total general"),extra=[];
+  R.tot.ta.forEach(rec=>{if(contr.has(rec))return;const s=String((rec.p&&rec.p.Sindicato)||"").trim()||"Sin sindicato",k=nrm(s);
+    let row=by.get(k);if(!row){row=mk(s);by.set(k,row);extra.push(row)}
+    const ix=rec.cell[0];row.cells[ix].push(rec);row.tot.push(rec);tot.cells[ix].push(rec);tot.tot.push(rec)});
+  extra.sort((a,b)=>(a.lab==="Sin sindicato")-(b.lab==="Sin sindicato")||a.lab.localeCompare(b.lab,"es"));
+  return {rows:[...rows,...extra],tot}}
+function renderSind(R){const Q=R.sind=sindCompute(R);
+  const td=(l,s,u)=>`<td class="n${u==="t"?" tg":""}"${l.length?` data-s="${esc(s)}" data-u="${u}"`:""}>${l.length}</td>`;
+  const tr=(x,cls)=>`<tr${cls}><td class="lab">${esc(x.lab)}</td>${x.cells.map((l,i)=>td(l,x.lab,i)).join("")}${td(x.tot,x.lab,"t")}</tr>`;
+  $("sindTbl").innerHTML=`<thead><tr><th class="lab">Sindicato</th>${SIND_UN.map(u=>`<th>${u}</th>`).join("")}<th>Total general</th></tr></thead><tbody>${Q.rows.map(x=>tr(x,"")).join("")}${tr(Q.tot,' class="tot"')}</tbody>`}
 // [Radar] Comparación persona por persona con el «Cuadro Diario» del Radar (que sale del archivo de Calipso): `window.parent.__RADAR.cuadroCalipso(AAAA-MM-DD)` devuelve cómo
 // el Cuadro Diario ubicó a cada empleado ese día (columna y unidad). Fuera del Radar no existe y no se compara nada.
 const radarCal=()=>{try{const R=window.parent&&window.parent!==window?window.parent.__RADAR:null;return R&&typeof R.cuadroCalipso==="function"?R.cuadroCalipso:null}catch(e){return null}};
@@ -1264,7 +1285,7 @@ const PDET_H0=$("presDetH").innerHTML;
 const fechaLarga=()=>S.date?new Date(S.date.y,S.date.m-1,S.date.d).toLocaleDateString("es-AR",{weekday:"long",day:"numeric",month:"long",year:"numeric"}):"";
 function renderPres(){
   if($("viewPres").hidden)return;
-  const ok=!!(S.geo&&S.pad);$("presTbl").hidden=!ok;$("presEmpty").hidden=ok;$("presExport").disabled=!ok;$("presMail").disabled=!ok;
+  const ok=!!(S.geo&&S.pad);$("presTbl").hidden=!ok;$("sindBox").hidden=!ok;$("presEmpty").hidden=ok;$("presExport").disabled=!ok;$("presMail").disabled=!ok;
   if(!ok){$("presWarn").innerHTML="";$("presCheck").hidden=true;$("presDet").hidden=true;presCells=null;renderPMap();renderPEmp();return}
   const R=presCells=presCompute();R.cmp=presComparar(R);
   const td=(list,ri,k)=>`<td class="n${list.length?"":" zero"}"${list.length?` data-r="${ri}" data-c="${k}"`:""}>${list.length}</td>`;
@@ -1272,6 +1293,7 @@ function renderPres(){
   $("presTbl").innerHTML=`<thead><tr><th class="lab"></th>${PCOLS.map(c=>`<th>${c.lab}</th>`).join("")}</tr></thead><tbody>`
     +PROWS.map((row,i)=>`<tr><td class="lab">${row.lab}</td>${PCOLS.map(c=>td(R.cells[i][c.k],i,c.k)).join("")}</tr>`).join("")
     +`<tr class="tot"><td class="lab">Total</td>${PCOLS.map(c=>td(R.tot[c.k],"t",c.k)).join("")}</tr></tbody>`;
+  renderSind(R);
   const sumCols=ACT.reduce((a,k)=>a+R.tot[k].length,0);
   const rowsBad=PROWS.filter((_,i)=>ACT.reduce((a,k)=>a+R.cells[i][k].length,0)!==R.cells[i].ta.length);
   $("presCheck").hidden=false;
@@ -1296,11 +1318,13 @@ function showDet(key,keep){if(!presCells)return;const R=presCells;let list,title
   if(key.w==="cmp"){showCmp(key,keep,R);return}
   $("presDetH").innerHTML=PDET_H0;
   if(key.w){list=R.W[key.w];title={ni:"No informados sin novedad",sinClas:"Permisos sin clasificar",otraUN:"UN fuera del cuadro",sinPad:"Sin padrón",de:"Turno Descanso (revisar asignación)",ign:"Novedad cargada que no se usa porque Geo ya informa",novFuera:"Novedades cargadas que NO están en el cuadro"}[key.w]}
+  else if(key.s){const Q=R.sind,x=key.s===Q.tot.lab?Q.tot:Q.rows.find(y=>y.lab===key.s);list=!x?[]:key.u==="t"?x.tot:x.cells[+key.u];title=`Propios · ${key.s}${key.u==="t"?"":" · "+SIND_UN[+key.u]}`}
   else{const col=PCOLS.find(c=>c.k===key.c);list=key.r==="t"?R.tot[key.c]:R.cells[+key.r][key.c];title=`${key.r==="t"?"Total":PROWS[+key.r].lab} · ${col.lab}`}
   presDetKey=key;$("presDet").hidden=false;$("presDetT").textContent=`${title} (${list.length})`;
   $("presDetB").innerHTML=[...list].sort((a,b)=>(a.r.ape+a.r.nom).localeCompare(b.r.ape+b.r.nom,"es")).map(x=>{const p=x.p||{};return `<tr><td class="mono">${esc(p.Legajo||"")}</td><td class="name">${esc(x.r.ape)}, ${esc(x.r.nom)}</td><td>${esc(p["Unidad de Negocio"]||"")}</td><td>${esc(p.Sector||"")}</td><td>${esc(p.Empresa||"")}</td><td>${esc(x.p?contratOf(x.p):"")}</td><td>${esc(x.k.why)}</td><td>${esc(PCODE[x.k.c])}</td></tr>`}).join("")||'<tr><td colspan="8" class="note">Nadie.</td></tr>';
   if(!keep)$("presDet").scrollIntoView({behavior:"smooth",block:"nearest"})}
 $("presTbl").addEventListener("click",e=>{const t=e.target.closest("td[data-c]");if(t)showDet({r:t.dataset.r,c:t.dataset.c})});
+$("sindTbl").addEventListener("click",e=>{const t=e.target.closest("td[data-s]");if(t)showDet({s:t.dataset.s,u:t.dataset.u})});
 $("presWarn").addEventListener("click",e=>{const b=e.target.closest("button");if(!b)return;if(b.dataset.w)showDet({w:b.dataset.w});if(b.dataset.open==="pmap"){$("panelPMap").hidden=false;renderPMap();$("panelPMap").scrollIntoView({behavior:"smooth",block:"nearest"})}});
 $("presDetX").addEventListener("click",()=>{presDetKey=null;$("presDet").hidden=true});
 const optsP=v=>Object.keys(PCODE).filter(k=>k!=="?").map(k=>`<option value="${k}"${v===k?" selected":""}>${PCODE[k]}</option>`).join("")+(v==="?"?`<option value="?" selected>Elegir…</option>`:"");
@@ -1338,8 +1362,12 @@ $("presExport").addEventListener("click",async()=>{if(!S.geo||!S.pad)return;cons
   for(let r=f;r<=f+1;r++)for(let c=0;c<=3;c++)if(!ws[enc(r,c)])put(r,c,"",{});
   merges.push({s:{r:f,c:0},e:{r:f+1,c:3}});
   [["Total Plantel Propios",ta-ev],["Total Plantel Contratados",ev]].forEach(([l,v],k)=>{const r=f+k;put(r,4,l,sPL);for(let c=5;c<=7;c++)put(r,c,"",sPL);merges.push({s:{r,c:4},e:{r,c:7}});put(r,8,v,sH)});
-  ws["!ref"]=XLSX.utils.encode_range({s:{r:0,c:0},e:{r:f+1,c:8}});ws["!merges"]=merges;
-  ws["!cols"]=[{wch:26},...PCOLS.map(()=>({wch:13}))];ws["!rows"]=[{hpt:22},{hpt:22}];
+  // Debajo, los propios por sindicato y UN (mismo cuadro que en pantalla)
+  const Q=sindCompute(R),g=f+4,sC=b=>({font:F({bold:b}),fill:{patternType:"solid",fgColor:{rgb:"D9E1F2"}},border:BL("thin"),alignment:{horizontal:"center",vertical:"center",wrapText:true}});
+  ["Sindicato",...SIND_UN,"Total general"].forEach((h,c)=>put(g,c,h,sC(true)));
+  [...Q.rows,Q.tot].forEach((x,i)=>{const b=x===Q.tot;put(g+1+i,0,x.lab,sC(b));x.cells.forEach((l,j)=>put(g+1+i,j+1,l.length,sC(b)));put(g+1+i,SIND_UN.length+1,x.tot.length,sC(true))});
+  ws["!ref"]=XLSX.utils.encode_range({s:{r:0,c:0},e:{r:g+1+Q.rows.length,c:8}});ws["!merges"]=merges;
+  ws["!cols"]=[{wch:26},...PCOLS.map(()=>({wch:13}))];ws["!rows"]=[{hpt:22},{hpt:22}];ws["!rows"][g]={hpt:32};
   const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Presentismo");
   const buf=XLSX.write(wb,{bookType:"xlsx",type:"array"});
   const fname=`Presentismo ${S.date?`${S.date.y}-${p2(S.date.m)}-${p2(S.date.d)}`:"sin fecha"}.xlsx`;
@@ -1371,8 +1399,11 @@ function presMailHtml(R){const ev=R.ev.length,ta=R.tot.ta.length;
   h+=`<tr><td style="${B}background:#FFFF00;font-weight:bold;border:2px solid #000;">Total</td>${PCOLS.map(c=>`<td style="${H}">${R.tot[c.k].length}</td>`).join("")}</tr></table><br>`;
   h+=`<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr><td rowspan="2" style="font-family:Calibri,Arial,sans-serif;font-size:12pt;font-weight:bold;padding:4px 24px 4px 4px;">Total General al ${esc(fechaLarga())}</td>
     <td style="${H}font-style:italic;width:260px;">Total Plantel Propios</td><td style="${H}width:80px;">${ta-ev}</td></tr>
-    <tr><td style="${H}font-style:italic;">Total Plantel Contratados</td><td style="${H}">${ev}</td></tr></table>`;
-  return h}
+    <tr><td style="${H}font-style:italic;">Total Plantel Contratados</td><td style="${H}">${ev}</td></tr></table><br>`;
+  const Q=sindCompute(R),C=B+"background:#D9E1F2;",CB=C+"font-weight:bold;";
+  h+=`<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr>${["Sindicato",...SIND_UN,"Total general"].map(x=>`<td style="${CB}">${esc(x)}</td>`).join("")}</tr>`;
+  [...Q.rows,Q.tot].forEach(x=>{const s=x===Q.tot?CB:C;h+=`<tr><td style="${s}white-space:nowrap;">${esc(x.lab)}</td>${x.cells.map(l=>`<td style="${s}">${l.length}</td>`).join("")}<td style="${CB}">${x.tot.length}</td></tr>`});
+  return h+"</table>"}
 const b64u=s=>{const b=new TextEncoder().encode(s);let bin="";b.forEach(x=>bin+=String.fromCharCode(x));return btoa(bin)};
 const hdrWord=s=>/^[\x20-\x7e]*$/.test(s)?s:`=?UTF-8?B?${b64u(s)}?=`;
 // Nombre con acentos: palabra codificada SIN comillas (RFC 2047); sin acentos: entre comillas
@@ -1449,7 +1480,7 @@ async function saveNovXlsx(recs,fname,okMsg){
    days/<fecha>/nov/<UN>       novedades cargadas, por UN ({dni: novedad})
    days/<fecha>/exports/<id>   cada Excel exportado (filas), para volver a descargarlo
    shared/art                  lista de ART                                              */
-const PAD_KEEP=["Legajo","Unidad de Negocio","Sector","Empresa","Tipo de Contratación","Fecha de Ingreso","Puesto","Gerencia","Departamento","Centro de Costos","Categoría","Fecha fin contrato","Nombre"];
+const PAD_KEEP=["Legajo","Unidad de Negocio","Sector","Empresa","Tipo de Contratación","Fecha de Ingreso","Puesto","Gerencia","Departamento","Centro de Costos","Categoría","Fecha fin contrato","Nombre","Sindicato"];
 const UNS_KNOWN=["Distribucion y Logistica","Operaciones Comerciales","Servicios Electricos","Lectura","Interior","Indirectos","A Repartir","Edesur","Servicios de Gas"];
 const DEFAULT_ROLES={ssee:{name:"RRHH SSEE",mode:"only",uns:["Servicios Electricos"]},cba:{name:"RRHH CBA",mode:"only",uns:["Interior"]},gral:{name:"RRHH GRAL",mode:"except",uns:["Servicios Electricos","Interior"]}};
 const MODE_LAB={only:"Solo estas UN",except:"Todas menos estas",all:"Todas las UN"};
@@ -1541,7 +1572,7 @@ function applyRows(){if(!CL.empDocs)return;
   const meta=CL.days.find(d=>d.id===CL.day)||{};
   S.geo=all.filter(r=>inScopeUN(rowUN(r)));
   const withPad=S.geo.filter(r=>r.pad);S.pad=withPad.length?new Map(withPad.map(r=>[r.dni,r.pad])):null;
-  S.padHeaders=PAD_KEEP.filter(k=>k!=="Nombre");renderCols();
+  S.padHeaders=PAD_KEEP.filter(k=>k!=="Nombre"&&k!=="Sindicato");renderCols();
   // Vista inicial según el rol: preselecciona sus UN en el filtro (se puede quitar con "Todas las UN")
   const pk=CL.day+"|"+JSON.stringify(CL.access);
   if(all.length&&CL.presetKey!==pk){CL.presetKey=pk;DD.un.sel.clear();

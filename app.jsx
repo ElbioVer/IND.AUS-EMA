@@ -640,7 +640,7 @@ function plantelPadronMap(plantel){
       "Legajo":p.legajo, "Unidad de Negocio":p.unidad||"", "Sector":p.sector||"", "Empresa":p.empresa||"", "Tipo de Contratación":p.tipoContratacion||"",
       "Fecha de Ingreso":p.ingresoTs!=null ? fmtDateFromTs(p.ingresoTs) : "", "Puesto":p.puesto||"", "Gerencia":p.gerencia||"", "Departamento":p.departamento||"",
       "Centro de Costos":p.centroCostos||"", "Categoría":p.categoria||"", "Fecha fin contrato":p.finContratoTs!=null ? fmtDateFromTs(p.finContratoTs) : "",
-      "Nombre":p.nombre||"", "Estado Empleado":p.estado||""}});
+      "Nombre":p.nombre||"", "Estado Empleado":p.estado||"", "Sindicato":p.sindicato||""}});
   });
   const out = new Map(); map.forEach((v,k)=>out.set(k, v.rec));
   return {map:out, n:out.size, version:++padronVersion, at:Date.now()};
