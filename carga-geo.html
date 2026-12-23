@@ -344,6 +344,7 @@ table.pres.sind tr.tot td,table.pres.sind td.tg{font-weight:700}
       <button type="button" class="btn" id="btnPEmp">Empresas subcontratistas</button>
       <button type="button" class="btn" id="btnPMail">Destinatarios del mail</button>
       <button type="button" class="btn" id="presExport" disabled>Exportar cuadro</button>
+      <label class="note" style="display:inline-flex;align-items:center;gap:6px;cursor:pointer" title="Se tilda sola cuando el cuadro es de un viernes. Podés tildarla o destildarla para el mail de este día."><input type="checkbox" id="mailSind" disabled> Incluir cuadro por sindicato en el mail</label>
       <button type="button" class="btn primary" id="presMail" disabled>Descargar mail para enviar</button>
     </section>
     <section class="panel" id="panelPMail" hidden>
@@ -1285,7 +1286,7 @@ const PDET_H0=$("presDetH").innerHTML;
 const fechaLarga=()=>S.date?new Date(S.date.y,S.date.m-1,S.date.d).toLocaleDateString("es-AR",{weekday:"long",day:"numeric",month:"long",year:"numeric"}):"";
 function renderPres(){
   if($("viewPres").hidden)return;
-  const ok=!!(S.geo&&S.pad);$("presTbl").hidden=!ok;$("sindBox").hidden=!ok;$("presEmpty").hidden=ok;$("presExport").disabled=!ok;$("presMail").disabled=!ok;
+  const ok=!!(S.geo&&S.pad);$("presTbl").hidden=!ok;$("sindBox").hidden=!ok;$("presEmpty").hidden=ok;$("presExport").disabled=!ok;$("presMail").disabled=!ok;syncMailSind(ok);
   if(!ok){$("presWarn").innerHTML="";$("presCheck").hidden=true;$("presDet").hidden=true;presCells=null;renderPMap();renderPEmp();return}
   const R=presCells=presCompute();R.cmp=presComparar(R);
   const td=(list,ri,k)=>`<td class="n${list.length?"":" zero"}"${list.length?` data-r="${ri}" data-c="${k}"`:""}>${list.length}</td>`;
@@ -1391,7 +1392,13 @@ $("mSave").addEventListener("click",async()=>{const next={to:$("mTo").value.trim
   if(bad.length){$("mMsg").textContent="No reconocí: "+bad.join(", ");return}
   if(CL.on){try{await CL.db.doc("shared/mail").set(next);MAILCFG=next}catch(e){writeErr(e);return}}else{MAILCFG=next;store.set("cn.mail",next)}
   $("mMsg").textContent=`Guardado: ${parseAddrs(next.to).length} en Para y ${parseAddrs(next.cc).length} en CC.`});
-function presMailHtml(R){const ev=R.ev.length,ta=R.tot.ta.length;
+// El cuadro por sindicato va en el mail por defecto solo si el día del cuadro es viernes; lo que se elija a mano vale para ese día (al cambiar de día vuelve al valor por defecto)
+let mailSindManual=null;
+const mailSindDia=()=>S.date?`${S.date.y}-${S.date.m}-${S.date.d}`:"";
+const mailConSind=()=>mailSindManual&&mailSindManual.dia===mailSindDia()?mailSindManual.v:!!S.date&&new Date(S.date.y,S.date.m-1,S.date.d).getDay()===5;
+const syncMailSind=ok=>{$("mailSind").disabled=!ok;$("mailSind").checked=ok&&mailConSind()};
+$("mailSind").addEventListener("change",e=>{mailSindManual={dia:mailSindDia(),v:e.target.checked}});
+function presMailHtml(R,conSind){const ev=R.ev.length,ta=R.tot.ta.length;
   const B="border:1px solid #000;padding:3px 8px;text-align:center;font-family:Calibri,Arial,sans-serif;font-size:11pt;color:#000;background:#fff;";
   const H=B+"background:#FABF8F;font-weight:bold;border:2px solid #000;";
   let h=`<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr><td style="${B}border-width:0 0 2px 0;"></td>${PCOLS.map(c=>`<td style="${H}width:95px;">${esc(c.lab)}</td>`).join("")}</tr>`;
@@ -1399,7 +1406,8 @@ function presMailHtml(R){const ev=R.ev.length,ta=R.tot.ta.length;
   h+=`<tr><td style="${B}background:#FFFF00;font-weight:bold;border:2px solid #000;">Total</td>${PCOLS.map(c=>`<td style="${H}">${R.tot[c.k].length}</td>`).join("")}</tr></table><br>`;
   h+=`<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr><td rowspan="2" style="font-family:Calibri,Arial,sans-serif;font-size:12pt;font-weight:bold;padding:4px 24px 4px 4px;">Total General al ${esc(fechaLarga())}</td>
     <td style="${H}font-style:italic;width:260px;">Total Plantel Propios</td><td style="${H}width:80px;">${ta-ev}</td></tr>
-    <tr><td style="${H}font-style:italic;">Total Plantel Contratados</td><td style="${H}">${ev}</td></tr></table><br>`;
+    <tr><td style="${H}font-style:italic;">Total Plantel Contratados</td><td style="${H}">${ev}</td></tr></table>`;
+  if(!conSind)return h;h+="<br>";
   const Q=sindCompute(R),C=B+"background:#D9E1F2;",CB=C+"font-weight:bold;";
   h+=`<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;"><tr>${["Sindicato",...SIND_UN,"Total general"].map(x=>`<td style="${CB}">${esc(x)}</td>`).join("")}</tr>`;
   [...Q.rows,Q.tot].forEach(x=>{const s=x===Q.tot?CB:C;h+=`<tr><td style="${s}white-space:nowrap;">${esc(x.lab)}</td>${x.cells.map(l=>`<td style="${s}">${l.length}</td>`).join("")}<td style="${CB}">${x.tot.length}</td></tr>`});
@@ -1427,7 +1435,7 @@ $("presMail").addEventListener("click",async()=>{if(!S.geo||!S.pad||!S.date)retu
   const R=presCompute(),fecha=`${p2(S.date.d)}/${p2(S.date.m)}/${S.date.y}`;
   const subject=(MAILCFG.subject||"Presentismo {fecha}").replace(/\{fecha\}/g,fecha);
   const base=`Presentismo ${p2(S.date.d)}-${p2(S.date.m)}-${S.date.y}`;
-  const emlBytes=new TextEncoder().encode(buildEml(subject,presMailHtml(R)));
+  const emlBytes=new TextEncoder().encode(buildEml(subject,presMailHtml(R,mailConSind())));
   let dl=null;try{dl=await window.claude?.use?.("downloads")}catch(e){}
   if(!dl){toast("La descarga no está disponible en esta vista. Abrí el artifact en claude.ai.");return}
   const fail=e=>{if(e&&e.code==="declined")toast("Descarga cancelada.");else toast("No se pudo guardar el archivo ("+(e&&e.code||"error")+").")};
